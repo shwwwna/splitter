@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Discord Text Splitter</title>
+    <style>
+      /* Dark mode theme colors */
+      :root {
+        --bg: #070709; /* page background */
+        /* make panels slightly lighter than the body so they stand out */
+        --panel: #18181b; /* textarea / primary panel (lighter) */
+        --muted-panel: #18181b; /* chunk cards (slightly lighter than panel) */
+        --fg: #e6eef6; /* primary text */
+        --muted: #9aa4b2; /* secondary text */
+        --border: #26292c;
+        --accent: #2b6cff;
+        --btn-bg: #121316;
+        --btn-border: #2a2d31;
+      }
+
+      :root {
+        font-family: system-ui, "Segoe UI", Roboto, Arial;
+        line-height: 1.3;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        max-width: 920px;
+        margin: 24px auto;
+        padding: 18px;
+      }
+
+      h1 {
+        font-size: 18px;
+        margin: 0 0 12px;
+        color: var(--fg);
+      }
+
+      #input {
+        width: 100%;
+        height: 160px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        resize: vertical;
+        font-family: inherit;
+        white-space: pre-wrap;
+        background: var(--panel);
+        color: var(--fg);
+      }
+
+      #input::placeholder {
+        color: #68707a;
+      }
+
+      .controls {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: 10px 0;
+        flex-wrap: wrap;
+      }
+
+      button {
+        padding: 8px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--btn-border);
+        background: var(--btn-bg);
+        color: var(--fg);
+        cursor: pointer;
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      .meta {
+        margin-left: auto;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .chunks {
+        display: grid;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      .chunk {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        border: 1px solid var(--border);
+        padding: 10px;
+        border-radius: 8px;
+        background: var(--muted-panel);
+        transition: background-color 200ms ease, border-color 200ms ease;
+      }
+
+      /* chunk content: preserve line breaks and constrain visual height to 3 lines */
+      .chunk .content {
+        display: block;
+        box-sizing: border-box;
+        white-space: pre-wrap; /* preserve line breaks */
+        word-break: break-word;
+        margin: 0; /* remove extra margins so height is exact */
+        padding: 0;
+        flex: 1 1 auto;
+        font-size: 13px;
+        line-height: 1.2; /* unitless for consistent scaling */
+        /* enforce exact 3-line height */
+        height: calc(1.2em * 3);
+        min-height: calc(1.2em * 3);
+        max-height: calc(1.2em * 3);
+        overflow: hidden; /* hide overflow beyond 3 lines */
+        color: var(--fg);
+      }
+
+      /* Highlight when a chunk has been copied */
+      .chunk.copied {
+        background: #073b2f; /* dark green shade */
+        border-color: #0b6b4f;
+      }
+
+      .info {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        flex: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <textarea id="input" placeholder="Paste or type text here..."></textarea>
+
+    <div class="controls">
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <button id="splitBtn">Split</button>
+        <button id="clearBtn">Clear</button>
+      </div>
+      <div class="meta">
+        <span id="chars">0</span> chars · <span id="chunksCount">0</span> chunks
+      </div>
+    </div>
+
+    <div id="chunks" class="chunks"></div>
+
+    <script>
+      (() => {
+        const MAX = 2000;
+        const input = document.getElementById("input");
+        const splitBtn = document.getElementById("splitBtn");
+        const clearBtn = document.getElementById("clearBtn");
+        const copyAllBtn = document.getElementById("copyAllBtn");
+        const chunksEl = document.getElementById("chunks");
+        const charsEl = document.getElementById("chars");
+        const chunksCountEl = document.getElementById("chunksCount");
+
+        function updateMeta(text, arr) {
+          charsEl.textContent = text.length;
+          chunksCountEl.textContent = arr.length;
+        }
+
+        // split while preserving every character (spaces/newlines).
+        // Uses split with capture so whitespace tokens are kept and not merged.
+        function splitTextKeepingBreaks(text, max = MAX) {
+          if (text.length === 0) return [];
+          // split into tokens that include whitespace tokens
+          const tokens = text.split(/(\s+)/);
+          const chunks = [];
+          let cur = "";
+
+          for (let tok of tokens) {
+            // safety: if token is empty string continue
+            if (tok === "") continue;
+
+            // if adding tok would exceed max
+            if (cur.length + tok.length > max) {
+              if (cur.length > 0) {
+                chunks.push(cur);
+                cur = "";
+              }
+              // if single token is larger than max (rare: giant word or whitespace block), force-split token
+              if (tok.length > max) {
+                // break token into max-sized pieces without inserting or removing characters
+                let pos = 0;
+                while (pos < tok.length) {
+                  const piece = tok.slice(pos, pos + max);
+                  chunks.push(piece);
+                  pos += max;
+                }
+              } else {
+                // put token into new current (it fits alone)
+                cur = tok;
+              }
+            } else {
+              cur += tok;
+            }
+          }
+          if (cur.length > 0) chunks.push(cur);
+          return chunks;
+        }
+
+        async function writeClipboard(text, btn) {
+          try {
+            await navigator.clipboard.writeText(text);
+            if (btn) btn.textContent = "Copied";
+            return true;
+          } catch (e) {
+            // fallback for older Android browsers: temporary textarea + execCommand
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.left = "-9999px";
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+              const ok = document.execCommand("copy");
+              if (btn && ok) btn.textContent = "Copied";
+              document.body.removeChild(ta);
+              return !!ok;
+            } catch (err) {
+              if (btn) btn.textContent = "Copy fail";
+              document.body.removeChild(ta);
+              return false;
+            }
+          }
+        }
+
+        function render(chunks) {
+          chunksEl.innerHTML = "";
+          chunks.forEach((chunk, i) => {
+            const wrap = document.createElement("div");
+            wrap.className = "chunk";
+
+            const col = document.createElement("div");
+            col.className = "col";
+
+            // render chunk content in a div (preserve line breaks, fixed 3-line height)
+            const content = document.createElement("div");
+            content.className = "content";
+            content.textContent = chunk;
+
+            const info = document.createElement("div");
+            info.className = "info";
+            info.textContent = `Chunk ${i + 1} · ${chunk.length} chars`;
+
+            col.appendChild(content);
+            col.appendChild(info);
+
+            const btn = document.createElement("button");
+            btn.textContent = "Copy";
+            btn.addEventListener("click", async () => {
+              const ok = await writeClipboard(content.textContent, btn);
+              if (ok) {
+                // toggle permanent 'copied' state on this chunk
+                const nowOn = wrap.classList.toggle("copied");
+                btn.textContent = nowOn ? "Copied" : "Copy";
+              }
+            });
+
+            wrap.appendChild(col);
+            wrap.appendChild(btn);
+            chunksEl.appendChild(wrap);
+          });
+        }
+
+        function doSplit() {
+          const text = input.value;
+          const arr = splitTextKeepingBreaks(text);
+          updateMeta(text, arr);
+          render(arr);
+          return arr;
+        }
+
+        if (splitBtn) splitBtn.addEventListener("click", doSplit);
+        clearBtn.addEventListener("click", () => {
+          input.value = "";
+          chunksEl.innerHTML = "";
+          updateMeta("", []);
+        });
+        if (copyAllBtn)
+          copyAllBtn.addEventListener("click", async () => {
+            // collect current chunk values from .content divs
+            const currentChunks = Array.from(
+              chunksEl.querySelectorAll(".content")
+            ).map((t) => t.textContent);
+            const arr = currentChunks.length ? currentChunks : doSplit();
+            if (!arr.length) return;
+            const joined = arr.join("\n\n---\n\n");
+            await writeClipboard(joined, copyAllBtn);
+          });
+
+        input.addEventListener("paste", () => setTimeout(doSplit, 10));
+        input.addEventListener("input", () =>
+          updateMeta(input.value, splitTextKeepingBreaks(input.value))
+        );
+        // initial meta
+        updateMeta("", []);
+      })();
+    </script>
+  </body>
+</html>
